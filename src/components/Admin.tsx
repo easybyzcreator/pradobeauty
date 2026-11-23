@@ -1306,6 +1306,11 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
     if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
     const slashMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
     if (slashMatch) {
+      const first = parseInt(slashMatch[1], 10);
+      const second = parseInt(slashMatch[2], 10);
+      if (first > 12 && second <= 12) {
+        return `${slashMatch[3]}-${slashMatch[2].padStart(2, '0')}-${slashMatch[1].padStart(2, '0')}`;
+      }
       return `${slashMatch[3]}-${slashMatch[1].padStart(2, '0')}-${slashMatch[2].padStart(2, '0')}`;
     }
     return trimmed;
@@ -1332,6 +1337,8 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
           : {
               ...rawItem,
               date: normalizeHolidayDateStr(rawItem.date),
+              ...(rawItem.startTime ? { startTime: normalizeTo24h(rawItem.startTime) } : {}),
+              ...(rawItem.endTime ? { endTime: normalizeTo24h(rawItem.endTime) } : {}),
               departments: Array.isArray(rawItem.departments) && rawItem.departments.length > 0
                 ? rawItem.departments
                 : ['all'],
@@ -1369,8 +1376,8 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
         : ['all'],
     };
     if (rawItem.professionalId) clean.professionalId = rawItem.professionalId;
-    if (rawItem.startTime) clean.startTime = rawItem.startTime;
-    if (rawItem.endTime) clean.endTime = rawItem.endTime;
+    if (rawItem.startTime) clean.startTime = normalizeTo24h(rawItem.startTime);
+    if (rawItem.endTime) clean.endTime = normalizeTo24h(rawItem.endTime);
     if (rawItem.notes) clean.notes = rawItem.notes;
     return clean;
   };
@@ -1392,7 +1399,6 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
   const bloqueiosMigrationAttemptedRef = React.useRef(false);
   useEffect(() => {
     if (!isLoggedIn || bloqueiosMigrationAttemptedRef.current) return;
-    if (settings.bloqueiosCollectionReady) return;
     bloqueiosMigrationAttemptedRef.current = true;
 
     (async () => {
@@ -1400,20 +1406,37 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
         if (!auth.currentUser) {
           await signInAnonymously(auth);
         }
-        const [bloqueiosSnap, geralSnap] = await Promise.all([
+        const minActiveDate = getStartOfCurrentMonthISO();
+        const [bloqueiosSnap, geralSnap, existingColSnap] = await Promise.all([
           getDoc(doc(db, 'configuracoes', 'bloqueios')),
           getDoc(doc(db, 'configuracoes', 'geral')),
+          getDocs(query(collection(db, 'bloqueios'), where('date', '>=', minActiveDate))),
         ]);
-        if (geralSnap.exists() && geralSnap.data()?.bloqueiosCollectionReady) {
-          return;
-        }
+
+        const existingIds = new Set<string>();
+        const existingKeys = new Set<string>();
+        existingColSnap.docs.forEach((d) => {
+          existingIds.add(d.id);
+          const obj = toHolidayObject(d.data() as Holiday);
+          const key = `${obj.date}|${obj.startTime || ''}|${obj.endTime || ''}|${obj.professionalId || ''}|${(obj.departments || ['all']).join(',')}|${obj.notes || ''}`;
+          existingKeys.add(key);
+        });
+
         const legacyBloqueios = bloqueiosSnap.exists() ? (bloqueiosSnap.data()?.holidays || []) : [];
         const legacyGeral = geralSnap.exists() ? (geralSnap.data()?.holidays || []) : [];
         const activeItems = mergeUniqueHolidaysList(legacyGeral, legacyBloqueios);
 
+        const missingItems = activeItems.filter((rawItem) => {
+          const obj = toHolidayObject(rawItem);
+          if (!obj.date) return false;
+          const docId = buildBlockDocId(obj);
+          const key = `${obj.date}|${obj.startTime || ''}|${obj.endTime || ''}|${obj.professionalId || ''}|${(obj.departments || ['all']).join(',')}|${obj.notes || ''}`;
+          return !existingIds.has(docId) && !existingKeys.has(key);
+        });
+
         const chunkSize = 400;
-        for (let i = 0; i < activeItems.length; i += chunkSize) {
-          const chunk = activeItems.slice(i, i + chunkSize);
+        for (let i = 0; i < missingItems.length; i += chunkSize) {
+          const chunk = missingItems.slice(i, i + chunkSize);
           const batch = writeBatch(db);
           chunk.forEach((rawItem) => {
             const obj = toHolidayObject(rawItem);
@@ -1424,14 +1447,16 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
           await batch.commit();
         }
 
-        await updateDoc(doc(db, 'configuracoes', 'geral'), {
-          bloqueiosCollectionReady: true,
-        });
+        if (!geralSnap.exists() || !geralSnap.data()?.bloqueiosCollectionReady) {
+          await updateDoc(doc(db, 'configuracoes', 'geral'), {
+            bloqueiosCollectionReady: true,
+          });
+        }
       } catch (err) {
         console.warn('Auto-migration of bloqueios collection deferred:', err);
       }
     })();
-  }, [isLoggedIn, settings.bloqueiosCollectionReady]);
+  }, [isLoggedIn]);
 
   const addHolidayBlock = async (hObj: Holiday) => {
     if (!auth.currentUser) {
@@ -5531,30 +5556,52 @@ Can we confirm your visit? ✨`;
                             const isoDateStr = `${year}-${month}-${day}`;
                             const dateStr = date.toLocaleDateString('en-US');
 
-                            const activeHolidays = (settings.holidays || []).filter((h: any) => {
-                              if (typeof h === 'string' || !h) return false;
-                              if (h.date !== isoDateStr) return false;
-                              if (!h.startTime || !h.endTime) return false;
-
-                              const hDepts = Array.isArray(h.departments) ? h.departments : ['all'];
-                              if (h.professionalId) {
-                                if (orderProfessionalFilter !== 'all' && h.professionalId !== orderProfessionalFilter) return false;
-                              } else {
-                                if (orderProfessionalFilter !== 'all') {
-                                  const selectedProf = professionals.find(p => p.id === orderProfessionalFilter);
-                                  const isDeptMatch = hDepts.includes('all') || 
-                                    (selectedProf?.departments && selectedProf.departments.some(d => hDepts.includes(d)));
-                                  if (!isDeptMatch) return false;
-                                } else {
-                                  if (!hDepts.includes('all')) return false;
+                            const activeHolidays = (settings.holidays || [])
+                              .map((rawH: any) => {
+                                if (!rawH) return null;
+                                if (typeof rawH === 'string') {
+                                  return {
+                                    date: normalizeHolidayDateStr(rawH),
+                                    departments: ['all'],
+                                    startTime: '06:00',
+                                    endTime: '23:00',
+                                    notes: settings.language === 'pt' ? 'Dia Fechado' : 'Closed All Day',
+                                    isFullDay: true,
+                                    _original: rawH,
+                                  };
                                 }
-                              }
+                                const hasTimes = Boolean(rawH.startTime && rawH.endTime);
+                                return {
+                                  ...rawH,
+                                  date: normalizeHolidayDateStr(rawH.date),
+                                  startTime: hasTimes ? normalizeTo24h(rawH.startTime) : '06:00',
+                                  endTime: hasTimes ? normalizeTo24h(rawH.endTime) : '23:00',
+                                  isFullDay: !hasTimes,
+                                  _original: rawH,
+                                };
+                              })
+                              .filter((h: any) => {
+                                if (!h || h.date !== isoDateStr) return false;
 
-                              const bStart = h.startTime;
-                              const bEnd = h.endTime;
+                                const hDepts = Array.isArray(h.departments) ? h.departments : ['all'];
+                                if (h.professionalId) {
+                                  if (orderProfessionalFilter !== 'all' && h.professionalId !== orderProfessionalFilter) return false;
+                                } else {
+                                  if (orderProfessionalFilter !== 'all') {
+                                    const selectedProf = professionals.find(p => p.id === orderProfessionalFilter);
+                                    const isDeptMatch = hDepts.includes('all') || 
+                                      (selectedProf?.departments && selectedProf.departments.some(d => hDepts.includes(d)));
+                                    if (!isDeptMatch) return false;
+                                  } else {
+                                    if (!hDepts.includes('all')) return false;
+                                  }
+                                }
 
-                              return bStart < slotEndTimeStr && bEnd > timeStr;
-                            });
+                                const bStart = h.startTime;
+                                const bEnd = h.endTime;
+
+                                return bStart < slotEndTimeStr && bEnd > timeStr;
+                              });
 
                             const dayPositionedItems = getProfessionalDayLayout(
                               orders,
@@ -5592,8 +5639,8 @@ Can we confirm your visit? ✨`;
                                   
                                   const [sh, sm] = block.startTime.split(':').map(Number);
                                   const [eh, em] = block.endTime.split(':').map(Number);
-                                  const startMinutesTotal = sh * 60 + sm;
-                                  const endMinutesTotal = eh * 60 + em;
+                                  const startMinutesTotal = Math.max(360, sh * 60 + sm);
+                                  const endMinutesTotal = Math.min(23 * 60 + 30, eh * 60 + em);
                                   const durationMin = Math.max(15, endMinutesTotal - startMinutesTotal);
                                   const cellStartMinutes = hour * 60 + minutes;
                                   
@@ -5609,10 +5656,10 @@ Can we confirm your visit? ✨`;
                                         setSelectedBlockDetail({
                                           title: block.title || blockLabel,
                                           notes: blockNotes,
-                                          startTime: block.startTime,
-                                          endTime: block.endTime,
+                                          startTime: block.isFullDay ? 'All Day' : block.startTime,
+                                          endTime: block.isFullDay ? '' : block.endTime,
                                           profName: profName,
-                                          originalBlock: block
+                                          originalBlock: block._original || block
                                         });
                                       }}
                                       className="absolute inset-x-0.5 rounded-xl bg-red-700 border-2 border-red-900 flex flex-col items-center justify-center text-center p-2 cursor-pointer hover:bg-red-800 transition-all shadow-md group/block z-10 overflow-hidden"
@@ -5626,7 +5673,7 @@ Can we confirm your visit? ✨`;
                                       <CalendarOff size={14} className="text-white mb-0.5 group-hover/block:scale-110 transition-transform shrink-0" />
                                       <span className="text-[10px] font-black tracking-wider text-white uppercase leading-tight shrink-0">{blockLabel}</span>
                                       <span className="text-[9px] font-bold text-red-100 font-mono leading-none mt-0.5 shrink-0">
-                                        {block.startTime} - {block.endTime}
+                                        {block.isFullDay ? (settings.language === 'pt' ? 'Dia Inteiro' : 'All Day') : `${block.startTime} - ${block.endTime}`}
                                       </span>
                                       {(block.notes || block.title) && (
                                         <span className="text-[10px] font-extrabold text-red-950 mt-1 max-w-[95%] break-words line-clamp-3 px-2 py-0.5 bg-white/95 rounded border border-white/20 shadow-sm leading-tight">
@@ -5768,25 +5815,47 @@ Can we confirm your visit? ✨`;
                                 const isoDateStr = `${year}-${month}-${day}`;
                                 const dateStr = calendarDate.toLocaleDateString('en-US');
 
-                                const activeHolidays = (settings.holidays || []).filter((h: any) => {
-                                  if (typeof h === 'string' || !h) return false;
-                                  if (h.date !== isoDateStr) return false;
-                                  if (!h.startTime || !h.endTime) return false;
+                                const activeHolidays = (settings.holidays || [])
+                                  .map((rawH: any) => {
+                                    if (!rawH) return null;
+                                    if (typeof rawH === 'string') {
+                                      return {
+                                        date: normalizeHolidayDateStr(rawH),
+                                        departments: ['all'],
+                                        startTime: '06:00',
+                                        endTime: '23:00',
+                                        notes: settings.language === 'pt' ? 'Dia Fechado' : 'Closed All Day',
+                                        isFullDay: true,
+                                        _original: rawH,
+                                      };
+                                    }
+                                    const hasTimes = Boolean(rawH.startTime && rawH.endTime);
+                                    return {
+                                      ...rawH,
+                                      date: normalizeHolidayDateStr(rawH.date),
+                                      startTime: hasTimes ? normalizeTo24h(rawH.startTime) : '06:00',
+                                      endTime: hasTimes ? normalizeTo24h(rawH.endTime) : '23:00',
+                                      isFullDay: !hasTimes,
+                                      _original: rawH,
+                                    };
+                                  })
+                                  .filter((h: any) => {
+                                    if (!h || h.date !== isoDateStr) return false;
 
-                                  const hDepts = Array.isArray(h.departments) ? h.departments : ['all'];
-                                  if (h.professionalId) {
-                                    if (h.professionalId !== prof.id) return false;
-                                  } else {
-                                    const isDeptMatch = hDepts.includes('all') || 
-                                      (prof.departments && prof.departments.some((d: any) => hDepts.includes(d)));
-                                    if (!isDeptMatch) return false;
-                                  }
+                                    const hDepts = Array.isArray(h.departments) ? h.departments : ['all'];
+                                    if (h.professionalId) {
+                                      if (h.professionalId !== prof.id) return false;
+                                    } else {
+                                      const isDeptMatch = hDepts.includes('all') || 
+                                        (prof.departments && prof.departments.some((d: any) => hDepts.includes(d)));
+                                      if (!isDeptMatch) return false;
+                                    }
 
-                                  const bStart = h.startTime;
-                                  const bEnd = h.endTime;
+                                    const bStart = h.startTime;
+                                    const bEnd = h.endTime;
 
-                                  return bStart < slotEndTimeStr && bEnd > timeStr;
-                                });
+                                    return bStart < slotEndTimeStr && bEnd > timeStr;
+                                  });
 
                                 const dayPositionedItems = getProfessionalDayLayout(
                                   orders,
@@ -5824,8 +5893,8 @@ Can we confirm your visit? ✨`;
                                       
                                       const [sh, sm] = block.startTime.split(':').map(Number);
                                       const [eh, em] = block.endTime.split(':').map(Number);
-                                      const startMinutesTotal = sh * 60 + sm;
-                                      const endMinutesTotal = eh * 60 + em;
+                                      const startMinutesTotal = Math.max(360, sh * 60 + sm);
+                                      const endMinutesTotal = Math.min(23 * 60 + 30, eh * 60 + em);
                                       const durationMin = Math.max(15, endMinutesTotal - startMinutesTotal);
                                       const cellStartMinutes = hour * 60 + minutes;
                                       
@@ -5841,10 +5910,10 @@ Can we confirm your visit? ✨`;
                                             setSelectedBlockDetail({
                                               title: block.title || blockLabel,
                                               notes: blockNotes,
-                                              startTime: block.startTime,
-                                              endTime: block.endTime,
+                                              startTime: block.isFullDay ? 'All Day' : block.startTime,
+                                              endTime: block.isFullDay ? '' : block.endTime,
                                               profName: profName,
-                                              originalBlock: block
+                                              originalBlock: block._original || block
                                             });
                                           }}
                                           className="absolute inset-x-0.5 rounded-xl bg-red-700 border-2 border-red-900 flex flex-col items-center justify-center text-center p-2 cursor-pointer hover:bg-red-800 transition-all shadow-md group/block z-10 overflow-hidden"
@@ -5858,7 +5927,7 @@ Can we confirm your visit? ✨`;
                                           <CalendarOff size={14} className="text-white mb-0.5 group-hover/block:scale-110 transition-transform shrink-0" />
                                           <span className="text-[10px] font-black tracking-wider text-white uppercase leading-tight shrink-0">{blockLabel}</span>
                                           <span className="text-[9px] font-bold text-red-100 font-mono leading-none mt-0.5 shrink-0">
-                                            {block.startTime} - {block.endTime}
+                                            {block.isFullDay ? (settings.language === 'pt' ? 'Dia Inteiro' : 'All Day') : `${block.startTime} - ${block.endTime}`}
                                           </span>
                                           {(block.notes || block.title) && (
                                             <span className="text-[10px] font-extrabold text-red-950 mt-1 max-w-[95%] break-words line-clamp-3 px-2 py-0.5 bg-white/95 rounded border border-white/20 shadow-sm leading-tight">

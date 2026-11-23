@@ -3,7 +3,7 @@ import Menu from './components/Menu';
 import Admin from './components/Admin';
 import Footer from './components/Footer';
 import { db } from './firebase';
-import { doc, onSnapshot, setDoc, getDocs, getDoc, collection, query, where } from 'firebase/firestore';
+import { doc, onSnapshot, setDoc, getDocs, getDocsFromServer, getDoc, collection, query, where } from 'firebase/firestore';
 import { Settings, Holiday } from './types';
 import { Toaster, toast } from 'sonner';
 
@@ -95,9 +95,33 @@ export default function App() {
       if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
       const slashMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
       if (slashMatch) {
+        const first = parseInt(slashMatch[1], 10);
+        const second = parseInt(slashMatch[2], 10);
+        if (first > 12 && second <= 12) {
+          return `${slashMatch[3]}-${slashMatch[2].padStart(2, '0')}-${slashMatch[1].padStart(2, '0')}`;
+        }
         return `${slashMatch[3]}-${slashMatch[1].padStart(2, '0')}-${slashMatch[2].padStart(2, '0')}`;
       }
       return trimmed;
+    };
+
+    const normalizeBlockTime = (rawTime?: string): string | undefined => {
+      if (!rawTime || typeof rawTime !== 'string') return undefined;
+      const clean = rawTime.trim();
+      const ampmMatch = clean.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+      if (ampmMatch) {
+        let h = parseInt(ampmMatch[1], 10);
+        const m = ampmMatch[2];
+        const period = ampmMatch[3].toUpperCase();
+        if (period === 'PM' && h < 12) h += 12;
+        if (period === 'AM' && h === 12) h = 0;
+        return `${String(h).padStart(2, '0')}:${m}`;
+      }
+      const stdMatch = clean.match(/^(\d{1,2}):(\d{2})/);
+      if (stdMatch) {
+        return `${String(parseInt(stdMatch[1], 10)).padStart(2, '0')}:${stdMatch[2]}`;
+      }
+      return clean;
     };
 
     const mergeUniqueHolidays = (
@@ -114,6 +138,8 @@ export default function App() {
             : {
                 ...rawItem,
                 date: normalizeHolidayDate(rawItem.date),
+                ...(rawItem.startTime ? { startTime: normalizeBlockTime(rawItem.startTime) } : {}),
+                ...(rawItem.endTime ? { endTime: normalizeBlockTime(rawItem.endTime) } : {}),
                 departments: Array.isArray(rawItem.departments) && rawItem.departments.length > 0
                   ? rawItem.departments
                   : ['all'],
@@ -205,9 +231,10 @@ export default function App() {
       // Public Menu: single one-time getDoc reads + native date-filtered query on collection('bloqueios')
       (async () => {
         try {
+          const bloqueiosQuery = query(collection(db, 'bloqueios'), where('date', '>=', startOfCurrentMonthISO));
           const [geralSnap, bloqueiosQuerySnap, midiaSnap, fundoSnap, pagamentosSnap] = await Promise.all([
             getDoc(doc(db, 'configuracoes', 'geral')),
-            getDocs(query(collection(db, 'bloqueios'), where('date', '>=', startOfCurrentMonthISO))).catch(() => null),
+            getDocsFromServer(bloqueiosQuery).catch(() => getDocs(bloqueiosQuery).catch(() => null)),
             getDoc(doc(db, 'configuracoes', 'midia')),
             getDoc(doc(db, 'configuracoes', 'fundo')),
             getDoc(doc(db, 'configuracoes', 'pagamentos')),

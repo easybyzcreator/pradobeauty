@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { db, auth } from '../firebase';
-import { collection, addDoc, serverTimestamp, query, orderBy, doc, updateDoc, getDocs, where } from 'firebase/firestore';
+import { collection, addDoc, serverTimestamp, query, orderBy, doc, updateDoc, getDocs, getDocsFromServer, where } from 'firebase/firestore';
 import { signInAnonymously } from 'firebase/auth';
 import { Product, Order, Settings, Category, CartItem, Side, Holiday, AnamneseForm, AnamneseQuestion, Professional, BlacklistRecord, WorkingHours, DaySchedule } from '../types';
 import { Plus, Minus, ShoppingBag, X, ArrowLeft, ArrowRight, Scissors, Palette, Sparkles, Clock, CheckCircle2, MessageCircle, MessageSquare, Loader2, Calendar, User, Trash2, CalendarX } from 'lucide-react';
@@ -42,16 +42,29 @@ const getAnamneseFormForItem = (item: CartItem, products: Product[], anamneseFor
   return null;
 };
 
-const formatTimeForDate = (time: string, d: string) => {
-  if (!time) return null;
-  let [t, period] = time.split(' ');
-  if (period) {
-    let [h, m] = t.split(':').map(Number);
+const normalizeTo24hMenu = (time?: string): string => {
+  if (!time || typeof time !== 'string') return '';
+  const clean = time.trim();
+  const ampmMatch = clean.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (ampmMatch) {
+    let h = parseInt(ampmMatch[1], 10);
+    const m = ampmMatch[2];
+    const period = ampmMatch[3].toUpperCase();
     if (period === 'PM' && h < 12) h += 12;
     if (period === 'AM' && h === 12) h = 0;
-    t = `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
+    return `${String(h).padStart(2, '0')}:${m}`;
   }
-  return new Date(`${d}T${t}:00`);
+  const stdMatch = clean.match(/^(\d{1,2}):(\d{2})/);
+  if (stdMatch) {
+    return `${String(parseInt(stdMatch[1], 10)).padStart(2, '0')}:${stdMatch[2]}`;
+  }
+  return clean;
+};
+
+const formatTimeForDate = (time: string, d: string) => {
+  if (!time) return null;
+  const normalized = normalizeTo24hMenu(time);
+  return new Date(`${d}T${normalized}:00`);
 };
 
 const translations = {
@@ -694,6 +707,67 @@ export default function Menu({ settings }: { settings: Settings }) {
         : 'You already have another service scheduled for this same day and time!'
       );
       return;
+    }
+
+    // Server-fresh block verification so even open/cached browser tabs cannot book blocked periods
+    try {
+      const uniqueDates = Array.from(new Set(orderItems.map(i => i.appointmentDate).filter(Boolean)));
+      let latestHolidays: (string | Holiday)[] = settings.holidays || [];
+      if (uniqueDates.length > 0) {
+        const blocksQ = query(collection(db, 'bloqueios'), where('date', 'in', uniqueDates.slice(0, 10)));
+        const freshSnap = await getDocsFromServer(blocksQ).catch(() => getDocs(blocksQ).catch(() => null));
+        if (freshSnap) {
+          const freshItems = freshSnap.docs.map(d => ({ id: d.id, ...d.data() } as Holiday));
+          const mergedByKey = new Map<string, string | Holiday>();
+          [...latestHolidays, ...freshItems].forEach((rawH) => {
+            if (!rawH) return;
+            const k = typeof rawH === 'string'
+              ? `str:${rawH}`
+              : `obj:${rawH.date || ''}|${normalizeTo24hMenu(rawH.startTime)}|${normalizeTo24hMenu(rawH.endTime)}|${rawH.professionalId || ''}|${(Array.isArray(rawH.departments) ? rawH.departments : ['all']).join(',')}`;
+            mergedByKey.set(k, rawH);
+          });
+          latestHolidays = Array.from(mergedByKey.values());
+        }
+      }
+
+      const hasBlockedConflict = orderItems.some(item => {
+        const dateStr = item.appointmentDate;
+        const start = formatTimeForDate(item.appointmentTime, dateStr);
+        if (!dateStr || !start || isNaN(start.getTime())) return false;
+        const end = new Date(start.getTime() + (item.duration || 0) * 60000);
+        const itemProfId = item.professionalId || '';
+        const itemDept = item.department;
+
+        return latestHolidays.some((h: any) => {
+          if (typeof h === 'string') return h === dateStr;
+          if (!h || h.date !== dateStr) return false;
+          if (h.professionalId && h.professionalId !== itemProfId) return false;
+          if (!h.professionalId) {
+            const hDepts = Array.isArray(h.departments) ? h.departments : ['all'];
+            const isDeptMatch = hDepts.includes('all') || (itemDept && hDepts.includes(itemDept));
+            if (!isDeptMatch) return false;
+          }
+          if (!h.startTime || !h.endTime) return true;
+          const bStartNorm = normalizeTo24hMenu(h.startTime);
+          const bEndNorm = normalizeTo24hMenu(h.endTime);
+          if (!bStartNorm || !bEndNorm) return true;
+          const bStart = new Date(`${dateStr}T${bStartNorm}:00`);
+          const bEnd = new Date(`${dateStr}T${bEndNorm}:00`);
+          if (isNaN(bStart.getTime()) || isNaN(bEnd.getTime())) return false;
+          return start < bEnd && end > bStart;
+        });
+      });
+
+      if (hasBlockedConflict) {
+        setIsSubmitting(false);
+        toast.error(currentLang === 'pt'
+          ? 'Desculpe, este horário foi bloqueado e não está mais disponível. Por favor, escolha outro horário.'
+          : 'Sorry, this time slot has been blocked and is no longer available. Please select another time.'
+        );
+        return;
+      }
+    } catch (verifyErr) {
+      console.warn('Could not re-verify blocks from server:', verifyErr);
     }
 
     const orderData: Omit<Order, 'id'> = {
@@ -1792,7 +1866,7 @@ export default function Menu({ settings }: { settings: Settings }) {
 
                                 while (current < end) {
                                   const isPastSlot = current < now;
-                                  const timeStr = current.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+                                  const timeStr = `${String(current.getHours()).padStart(2, '0')}:${String(current.getMinutes()).padStart(2, '0')}`;
                                   const slotEnd = new Date(current.getTime() + unscheduledDuration * 60000);
 
                                   // Check extra opening hours slots
@@ -1870,8 +1944,11 @@ export default function Menu({ settings }: { settings: Settings }) {
                                           const isDeptMatch = hDepts.includes('all') || (dept && hDepts.includes(dept));
                                           if (!isDeptMatch) return false;
                                         }
-                                        const bStart = new Date(`${dateStr}T${h.startTime}:00`);
-                                        const bEnd = new Date(`${dateStr}T${h.endTime}:00`);
+                                        const bStartNorm = normalizeTo24hMenu(h.startTime);
+                                        const bEndNorm = normalizeTo24hMenu(h.endTime);
+                                        const bStart = new Date(`${dateStr}T${bStartNorm}:00`);
+                                        const bEnd = new Date(`${dateStr}T${bEndNorm}:00`);
+                                        if (isNaN(bStart.getTime()) || isNaN(bEnd.getTime())) return false;
                                         return current < bEnd && slotEnd > bStart;
                                       });
 
