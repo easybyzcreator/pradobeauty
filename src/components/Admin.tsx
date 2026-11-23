@@ -176,6 +176,9 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
     hair: false, makeup: false, nails: false, spa: false, clinic: false, aesthetic: false 
   });
   const [isSeeding, setIsSeeding] = useState(false);
+  const FINANCE_ACCESS_PIN = '7007';
+  const [isFinanceUnlocked, setIsFinanceUnlocked] = useState(false);
+  const [financePinInput, setFinancePinInput] = useState('');
   const [activeTab, setActiveTab] = useState<'settings' | 'orders' | 'categories' | 'sides' | 'customers' | 'holidays' | 'seo' | 'working-hours' | 'catalog' | 'anamnese' | 'professionals' | 'blacklist' | 'finance' | 'waitlist' | 'cancellation'>('orders');
   const [financeDateRange, setFinanceDateRange] = useState({ 
     start: new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0],
@@ -1235,15 +1238,22 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
   }, [isLoggedIn]);
 
   useEffect(() => {
+    if (activeTab !== 'finance') {
+      setIsFinanceUnlocked(false);
+      setFinancePinInput('');
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
     if (!isLoggedIn || hasLoadedFullHistory || isLoadingHistory) return;
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
     const thirtyDaysAgoISO = `${thirtyDaysAgo.getFullYear()}-${String(thirtyDaysAgo.getMonth() + 1).padStart(2, '0')}-${String(thirtyDaysAgo.getDate()).padStart(2, '0')}`;
     const calISO = `${calendarDate.getFullYear()}-${String(calendarDate.getMonth() + 1).padStart(2, '0')}-${String(calendarDate.getDate()).padStart(2, '0')}`;
-    if (calISO < thirtyDaysAgoISO || (activeTab === 'finance' && financeDateRange.start && financeDateRange.start < thirtyDaysAgoISO)) {
+    if (calISO < thirtyDaysAgoISO || (activeTab === 'finance' && isFinanceUnlocked && financeDateRange.start && financeDateRange.start < thirtyDaysAgoISO)) {
       loadFullOrderHistory();
     }
-  }, [isLoggedIn, hasLoadedFullHistory, isLoadingHistory, calendarDate, activeTab, financeDateRange.start]);
+  }, [isLoggedIn, hasLoadedFullHistory, isLoadingHistory, calendarDate, activeTab, financeDateRange.start, isFinanceUnlocked]);
 
   const handleDeptLogin = () => {};
   
@@ -6398,7 +6408,63 @@ Can we confirm your visit? ✨`;
           </div>
         )}
 
-        {activeTab === 'finance' && (() => {
+        {activeTab === 'finance' && !isFinanceUnlocked && (
+          <div className="flex items-center justify-center py-16 px-4">
+            <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="glass p-8 rounded-3xl w-full max-w-md shadow-2xl border border-white/40 space-y-6">
+              <div className="flex flex-col items-center text-center space-y-2">
+                <div className="w-16 h-16 rounded-2xl bg-black/5 flex items-center justify-center border border-black/10">
+                  <Lock size={28} style={{ color: settings?.primaryColor || '#865d39' }} />
+                </div>
+                <h2 className="text-2xl font-serif font-bold">
+                  {settings.language === 'pt' ? 'Acesso Restrito - Finanças' : (settings.language as string) === 'es' ? 'Acceso Restringido - Finanzas' : 'Restricted Access - Finance'}
+                </h2>
+                <p className="text-xs opacity-60">
+                  {settings.language === 'pt'
+                    ? 'Digite a senha específica para visualizar o relatório financeiro.'
+                    : (settings.language as string) === 'es'
+                    ? 'Ingresa la contraseña específica para ver el informe financiero.'
+                    : 'Enter the specific password to view the financial report.'}
+                </p>
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (financePinInput.trim() === FINANCE_ACCESS_PIN) {
+                    setIsFinanceUnlocked(true);
+                    setFinancePinInput('');
+                  } else {
+                    toast.error(
+                      settings.language === 'pt'
+                        ? 'Senha incorreta!'
+                        : (settings.language as string) === 'es'
+                        ? '¡Contraseña incorrecta!'
+                        : 'Incorrect password!'
+                    );
+                  }
+                }}
+                className="space-y-4"
+              >
+                <input
+                  type="password"
+                  autoFocus
+                  placeholder={settings.language === 'pt' ? 'Senha de Finanças' : (settings.language as string) === 'es' ? 'Contraseña de Finanzas' : 'Finance Password'}
+                  className="w-full p-4 rounded-xl border border-gray-300 bg-white/80 focus:ring-2 outline-none text-center font-bold tracking-widest"
+                  value={financePinInput}
+                  onChange={(e) => setFinancePinInput(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="w-full py-4 rounded-xl font-bold text-base shadow-lg transition-transform active:scale-95"
+                  style={{ backgroundColor: settings?.primaryColor || '#865d39', color: getContrastColor(settings?.primaryColor || '#865d39') }}
+                >
+                  {settings.language === 'pt' ? 'Desbloquear Finanças' : (settings.language as string) === 'es' ? 'Desbloquear Finanzas' : 'Unlock Finance'}
+                </button>
+              </form>
+            </motion.div>
+          </div>
+        )}
+
+        {activeTab === 'finance' && isFinanceUnlocked && (() => {
           const isOrderInFinanceRange = (o: Order) => {
             const dateStr = o.appointmentDate || o.pickupDate;
             if (!dateStr) return false;
