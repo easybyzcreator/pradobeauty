@@ -14,7 +14,7 @@ import {
   ArrowUp, ArrowDown, ClipboardList, MessageCircle, MessageSquare, Calendar, Printer, Cake, Eye, EyeOff, Clock, CalendarOff, CalendarX,
   DollarSign, Coins, ChevronDown, ChevronUp, Users, User, FlaskConical,
   Scissors, Palette, Sparkles, MapPin, Globe, Sparkles as SparklesAI,
-  ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Lock, TrendingUp, Search, UserPlus, UserX, RotateCcw
+  ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Lock, TrendingUp, Search, UserPlus, UserX, RotateCcw, VolumeX
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
@@ -5717,10 +5717,21 @@ Can we confirm your visit? ✨`;
                                         borderLeft: `4px solid ${positioned.order.status === 'completed' ? '#000' : (settings.primaryColor || '#865d39')}`
                                       }}
                                     >
-                                      <div className={cn(
-                                        "text-[8px] font-black uppercase truncate mb-0.5",
-                                        positioned.order.status === 'completed' ? "opacity-30" : "opacity-50"
-                                      )}>{positioned.item.title}</div>
+                                      <div className="flex items-center justify-between gap-1 mb-0.5">
+                                        <div className={cn(
+                                          "text-[8px] font-black uppercase truncate min-w-0",
+                                          positioned.order.status === 'completed' ? "opacity-30" : "opacity-50"
+                                        )}>{positioned.item.title}</div>
+                                        {positioned.order.silentAppointment && (
+                                          <span
+                                            className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-slate-900 text-white text-[7px] font-black uppercase tracking-wider shrink-0 leading-none"
+                                            title="Silent Appointment"
+                                          >
+                                            <VolumeX size={9} className="shrink-0" />
+                                            {positioned.totalCols === 1 && <span>SILENT</span>}
+                                          </span>
+                                        )}
+                                      </div>
                                       <div className={cn(
                                         "text-[10px] font-bold leading-tight truncate",
                                         positioned.order.status === 'completed' ? "opacity-50" : "opacity-100"
@@ -5971,10 +5982,21 @@ Can we confirm your visit? ✨`;
                                             borderLeft: `4px solid ${positioned.order.status === 'completed' ? '#000' : (settings.primaryColor || '#865d39')}`
                                           }}
                                         >
-                                          <div className={cn(
-                                            "text-[8px] font-black uppercase truncate mb-0.5",
-                                            positioned.order.status === 'completed' ? "opacity-30" : "opacity-50"
-                                          )}>{positioned.item.title}</div>
+                                          <div className="flex items-center justify-between gap-1 mb-0.5">
+                                            <div className={cn(
+                                              "text-[8px] font-black uppercase truncate min-w-0",
+                                              positioned.order.status === 'completed' ? "opacity-30" : "opacity-50"
+                                            )}>{positioned.item.title}</div>
+                                            {positioned.order.silentAppointment && (
+                                              <span
+                                                className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-slate-900 text-white text-[7px] font-black uppercase tracking-wider shrink-0 leading-none"
+                                                title="Silent Appointment"
+                                              >
+                                                <VolumeX size={9} className="shrink-0" />
+                                                {positioned.totalCols === 1 && <span>SILENT</span>}
+                                              </span>
+                                            )}
+                                          </div>
                                           <div className={cn(
                                             "text-[10px] font-bold leading-tight truncate",
                                             positioned.order.status === 'completed' ? "opacity-50" : "opacity-100"
@@ -7676,6 +7698,12 @@ Can we confirm your visit? ✨`;
                   <p className="text-xs opacity-50 font-bold uppercase tracking-wider">
                     {isAttendingOrder.phone} • {isAttendingOrder.email || 'No emailStr'}
                   </p>
+                  {isAttendingOrder.silentAppointment && (
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-black uppercase tracking-wider mt-1">
+                      <VolumeX size={12} className="shrink-0" />
+                      <span>Silent Appointment</span>
+                    </div>
+                  )}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <button 

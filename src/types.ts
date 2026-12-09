@@ -111,6 +111,7 @@ export interface Order {
   birthday: string;
   observation: string;
   email: string;
+  silentAppointment?: boolean;
   department?: 'hair' | 'makeup' | 'nails' | 'spa' | 'clinic' | 'aesthetic';
   items: {
     productId?: string;

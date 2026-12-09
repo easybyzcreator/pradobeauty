@@ -291,7 +291,8 @@ export default function Menu({ settings }: { settings: Settings }) {
       observacao: '',
       email: '',
       appointmentDate: '',
-      appointmentTime: ''
+      appointmentTime: '',
+      silentAppointment: false
     };
     if (saved) {
       try {
@@ -790,7 +791,8 @@ export default function Menu({ settings }: { settings: Settings }) {
       confirmationMethod: confirmationMethod,
       anamneseAnswers: Object.keys(anamneseAnswers).length > 0 ? anamneseAnswers : {},
       createdAt: serverTimestamp(),
-      orderLanguage: currentLang
+      orderLanguage: currentLang,
+      silentAppointment: Boolean(formData.silentAppointment)
     };
 
     const loadingToast = toast.loading(currentLang === 'pt' ? 'Processando seu agendamento...' : 'Processing your appointment...');
@@ -823,6 +825,9 @@ export default function Menu({ settings }: { settings: Settings }) {
         message += `*${t.pickupDate}:* ${currentLang === 'en' ? 'Multiple (see items below)' : 'Vários (ver itens abaixo)'}\n`;
       }
       
+      if (formData.silentAppointment) {
+        message += `*Silent Appointment:* Yes\n`;
+      }
       message += `*${t.observation}:* ${formData.observacao || '-'}\n\n`;
 
       message += `*--- ${t.whatsappItems} ---*\n`;
@@ -925,7 +930,8 @@ export default function Menu({ settings }: { settings: Settings }) {
         email: '',
         instagram: '',
         appointmentDate: '',
-        appointmentTime: ''
+        appointmentTime: '',
+        silentAppointment: false
       });
 
       toast.success(currentLang === 'pt' ? 'Dados salvos com sucesso!' : 'Appointment saved successfully!', { id: loadingToast });
@@ -2357,6 +2363,17 @@ export default function Menu({ settings }: { settings: Settings }) {
                     )}
 
                     <form onSubmit={handleFinalizar} className="space-y-4">
+                      <label className="flex items-center gap-3 p-3.5 rounded-xl bg-white/50 border border-white/30 cursor-pointer select-none shadow-sm">
+                        <input
+                          type="checkbox"
+                          className="w-4 h-4 rounded border-gray-300 accent-black shrink-0 cursor-pointer"
+                          checked={Boolean(formData.silentAppointment)}
+                          onChange={(e) => setFormData({ ...formData, silentAppointment: e.target.checked })}
+                        />
+                        <span className="text-xs font-bold text-black leading-snug">
+                          I would like a silent appointment
+                        </span>
+                      </label>
                       <div className="space-y-1">
                         <label className="text-xs font-bold uppercase text-black">{t.fullName} *</label>
                         <input 
