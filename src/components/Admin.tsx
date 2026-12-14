@@ -1409,6 +1409,10 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
   const bloqueiosMigrationAttemptedRef = React.useRef(false);
   useEffect(() => {
     if (!isLoggedIn || bloqueiosMigrationAttemptedRef.current) return;
+    if (settings.bloqueiosCollectionReady && settings.bloqueiosLegacyCleaned) {
+      bloqueiosMigrationAttemptedRef.current = true;
+      return;
+    }
     bloqueiosMigrationAttemptedRef.current = true;
 
     (async () => {
@@ -1417,56 +1421,85 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
           await signInAnonymously(auth);
         }
         const minActiveDate = getStartOfCurrentMonthISO();
-        const [bloqueiosSnap, geralSnap, existingColSnap] = await Promise.all([
-          getDoc(doc(db, 'configuracoes', 'bloqueios')),
-          getDoc(doc(db, 'configuracoes', 'geral')),
-          getDocs(query(collection(db, 'bloqueios'), where('date', '>=', minActiveDate))),
+        const geralRef = doc(db, 'configuracoes', 'geral');
+        const bloqueiosLegacyRef = doc(db, 'configuracoes', 'bloqueios');
+        const geralSnap = await getDoc(geralRef);
+        const geralData = geralSnap.exists() ? geralSnap.data() : {};
+        const alreadyReady = Boolean(geralData?.bloqueiosCollectionReady);
+        const alreadyCleaned = Boolean(geralData?.bloqueiosLegacyCleaned);
+
+        if (alreadyReady && alreadyCleaned) return;
+
+        const [bloqueiosSnap, existingColSnap] = await Promise.all([
+          getDoc(bloqueiosLegacyRef),
+          alreadyReady
+            ? Promise.resolve(null)
+            : getDocs(query(collection(db, 'bloqueios'), where('date', '>=', minActiveDate))),
         ]);
 
-        const existingIds = new Set<string>();
-        const existingKeys = new Set<string>();
-        existingColSnap.docs.forEach((d) => {
-          existingIds.add(d.id);
-          const obj = toHolidayObject(d.data() as Holiday);
-          const key = `${obj.date}|${obj.startTime || ''}|${obj.endTime || ''}|${obj.professionalId || ''}|${(obj.departments || ['all']).join(',')}|${obj.notes || ''}`;
-          existingKeys.add(key);
-        });
-
-        const legacyBloqueios = bloqueiosSnap.exists() ? (bloqueiosSnap.data()?.holidays || []) : [];
-        const legacyGeral = geralSnap.exists() ? (geralSnap.data()?.holidays || []) : [];
-        const activeItems = mergeUniqueHolidaysList(legacyGeral, legacyBloqueios);
-
-        const missingItems = activeItems.filter((rawItem) => {
-          const obj = toHolidayObject(rawItem);
-          if (!obj.date) return false;
-          const docId = buildBlockDocId(obj);
-          const key = `${obj.date}|${obj.startTime || ''}|${obj.endTime || ''}|${obj.professionalId || ''}|${(obj.departments || ['all']).join(',')}|${obj.notes || ''}`;
-          return !existingIds.has(docId) && !existingKeys.has(key);
-        });
-
-        const chunkSize = 400;
-        for (let i = 0; i < missingItems.length; i += chunkSize) {
-          const chunk = missingItems.slice(i, i + chunkSize);
-          const batch = writeBatch(db);
-          chunk.forEach((rawItem) => {
-            const obj = toHolidayObject(rawItem);
-            if (!obj.date) return;
-            const docId = buildBlockDocId(obj);
-            batch.set(doc(db, 'bloqueios', docId), JSON.parse(JSON.stringify(obj)));
+        // Only copy from legacy arrays if initial collection migration hasn't completed yet
+        if (!alreadyReady && existingColSnap) {
+          const existingIds = new Set<string>();
+          const existingKeys = new Set<string>();
+          existingColSnap.docs.forEach((d) => {
+            existingIds.add(d.id);
+            const obj = toHolidayObject(d.data() as Holiday);
+            const key = `${obj.date}|${obj.startTime || ''}|${obj.endTime || ''}|${obj.professionalId || ''}|${(obj.departments || ['all']).join(',')}|${obj.notes || ''}`;
+            existingKeys.add(key);
           });
-          await batch.commit();
+
+          const legacyBloqueios = bloqueiosSnap.exists() ? (bloqueiosSnap.data()?.holidays || []) : [];
+          const legacyGeral = geralData?.holidays || [];
+          const activeItems = mergeUniqueHolidaysList(legacyGeral, legacyBloqueios);
+
+          const missingItems = activeItems.filter((rawItem) => {
+            const obj = toHolidayObject(rawItem);
+            if (!obj.date) return false;
+            const docId = buildBlockDocId(obj);
+            const key = `${obj.date}|${obj.startTime || ''}|${obj.endTime || ''}|${obj.professionalId || ''}|${(obj.departments || ['all']).join(',')}|${obj.notes || ''}`;
+            return !existingIds.has(docId) && !existingKeys.has(key);
+          });
+
+          const chunkSize = 400;
+          for (let i = 0; i < missingItems.length; i += chunkSize) {
+            const chunk = missingItems.slice(i, i + chunkSize);
+            const batch = writeBatch(db);
+            chunk.forEach((rawItem) => {
+              const obj = toHolidayObject(rawItem);
+              if (!obj.date) return;
+              const docId = buildBlockDocId(obj);
+              batch.set(doc(db, 'bloqueios', docId), JSON.parse(JSON.stringify(obj)));
+            });
+            await batch.commit();
+          }
         }
 
-        if (!geralSnap.exists() || !geralSnap.data()?.bloqueiosCollectionReady) {
-          await updateDoc(doc(db, 'configuracoes', 'geral'), {
-            bloqueiosCollectionReady: true,
+        // Clear legacy holiday arrays so deleted blocks can never be resurrected
+        if (bloqueiosSnap.exists() && ((bloqueiosSnap.data()?.holidays || []).length > 0 || !bloqueiosSnap.data()?.collectionCleaned)) {
+          await setDoc(bloqueiosLegacyRef, {
+            holidays: [],
+            migrated: true,
+            collectionCleaned: true,
           });
+        }
+
+        if (geralSnap.exists()) {
+          await updateDoc(geralRef, {
+            bloqueiosCollectionReady: true,
+            bloqueiosLegacyCleaned: true,
+            ...(Object.prototype.hasOwnProperty.call(geralData, 'holidays') ? { holidays: deleteField() } : {}),
+          });
+        } else {
+          await setDoc(geralRef, {
+            bloqueiosCollectionReady: true,
+            bloqueiosLegacyCleaned: true,
+          }, { merge: true });
         }
       } catch (err) {
-        console.warn('Auto-migration of bloqueios collection deferred:', err);
+        console.warn('Auto-migration/cleanup of bloqueios collection deferred:', err);
       }
     })();
-  }, [isLoggedIn]);
+  }, [isLoggedIn, settings.bloqueiosCollectionReady, settings.bloqueiosLegacyCleaned]);
 
   const addHolidayBlock = async (hObj: Holiday) => {
     if (!auth.currentUser) {
@@ -1486,14 +1519,18 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
       await signInAnonymously(auth);
     }
     const normalizedObj = toHolidayObject(target);
-    const targetId = typeof target !== 'string' && target.id ? target.id : buildBlockDocId(normalizedObj);
+    const computedId = buildBlockDocId(normalizedObj);
+    const targetId = typeof target !== 'string' && target.id ? target.id : computedId;
     await deleteDoc(doc(db, 'bloqueios', targetId));
+    if (computedId !== targetId) {
+      await deleteDoc(doc(db, 'bloqueios', computedId)).catch(() => {});
+    }
 
     const targetKey = `${normalizedObj.date}|${normalizedObj.startTime || ''}|${normalizedObj.endTime || ''}|${normalizedObj.professionalId || ''}|${(normalizedObj.departments || ['all']).join(',')}|${normalizedObj.notes || ''}`;
     setSettings(prev => ({
       ...prev,
       holidays: (prev.holidays || []).filter((item) => {
-        if (typeof item !== 'string' && item.id && item.id === targetId) return false;
+        if (typeof item !== 'string' && item.id && (item.id === targetId || item.id === computedId)) return false;
         const obj = toHolidayObject(item);
         const key = `${obj.date}|${obj.startTime || ''}|${obj.endTime || ''}|${obj.professionalId || ''}|${(obj.departments || ['all']).join(',')}|${obj.notes || ''}`;
         return key !== targetKey;

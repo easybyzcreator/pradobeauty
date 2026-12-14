@@ -238,6 +238,7 @@ export interface Settings {
   noShowMessageTemplate?: string;
   noShowPaymentInstructions?: string;
   bloqueiosCollectionReady?: boolean;
+  bloqueiosLegacyCleaned?: boolean;
 }
 
 export interface DaySchedule {

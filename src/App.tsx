@@ -83,6 +83,7 @@ export default function App() {
 
     let geralData: Partial<Settings> | null = null;
     let bloqueiosColItems: Holiday[] = [];
+    let bloqueiosColFailed = false;
     let legacyBloqueiosData: { holidays?: (string | Holiday)[]; migrated?: boolean } | null = null;
     let seoData: { seoAnalysis?: string; seoHistory?: Settings['seoHistory']; migrated?: boolean } | null = null;
     let midiaData: (Partial<Settings> & { migrated?: boolean }) | null = null;
@@ -197,11 +198,13 @@ export default function App() {
           seoAnalysis: seoData.seoAnalysis ?? '',
           seoHistory: seoData.seoHistory ?? [],
         } : {}),
-        holidays: mergeUniqueHolidays(
-          bloqueiosColItems,
-          geralData.holidays || [],
-          legacyBloqueiosData?.holidays || []
-        ),
+        holidays: (geralData.bloqueiosCollectionReady && !bloqueiosColFailed)
+          ? mergeUniqueHolidays(bloqueiosColItems)
+          : mergeUniqueHolidays(
+              bloqueiosColItems,
+              geralData.holidays || [],
+              legacyBloqueiosData?.holidays || []
+            ),
       };
 
       setSettings(merged);
@@ -257,7 +260,10 @@ export default function App() {
           }
 
           if (bloqueiosQuerySnap) {
+            bloqueiosColFailed = false;
             bloqueiosColItems = bloqueiosQuerySnap.docs.map(d => ({ id: d.id, ...d.data() } as Holiday));
+          } else {
+            bloqueiosColFailed = true;
           }
 
           // Fallback to legacy configuracoes/bloqueios ONLY if collection migration hasn't completed or rule wasn't published yet
@@ -343,10 +349,12 @@ export default function App() {
     const unsubBloqueios = onSnapshot(
       query(collection(db, 'bloqueios'), where('date', '>=', startOfCurrentMonthISO)),
       (snap) => {
+        bloqueiosColFailed = false;
         bloqueiosColItems = snap.docs.map(d => ({ id: d.id, ...d.data() } as Holiday));
         applyMergedSettings();
       },
       (err) => {
+        bloqueiosColFailed = true;
         console.warn("Erro ao carregar coleção bloqueios (usando fallback):", err);
         getDoc(doc(db, 'configuracoes', 'bloqueios')).then((legacySnap) => {
           if (!isCancelled && legacySnap.exists()) {
