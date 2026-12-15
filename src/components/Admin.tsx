@@ -5695,6 +5695,12 @@ Can we confirm your visit? ✨`;
                                   const heightRows = durationMin / 30;
                                   const cardHeightPercent = heightRows * 100;
 
+                                  const totalOverlapCols = Math.max(activeHolidays.length, startingBlocks.length, 1);
+                                  const foundOverlapIdx = activeHolidays.findIndex((ah: any) =>
+                                    (ah?.id && block?.id) ? ah.id === block.id : ah === block
+                                  );
+                                  const overlapColIdx = foundOverlapIdx >= 0 ? foundOverlapIdx : blockIdx;
+
                                   return (
                                     <div 
                                       key={block.id || blockIdx}
@@ -5709,10 +5715,12 @@ Can we confirm your visit? ✨`;
                                           originalBlock: block._original || block
                                         });
                                       }}
-                                      className="absolute inset-x-0.5 rounded-xl bg-red-700 border-2 border-red-900 flex flex-col items-center justify-center text-center p-2 cursor-pointer hover:bg-red-800 transition-all shadow-md group/block z-10 overflow-hidden"
+                                      className="absolute rounded-xl bg-red-700 border-2 border-red-900 flex flex-col items-center justify-center text-center p-2 cursor-pointer hover:bg-red-800 transition-all shadow-md group/block z-10 overflow-hidden"
                                       style={{
                                         top: `calc(${topOffsetPercent}% + 2px)`,
                                         height: `calc(${cardHeightPercent}% - ${topOffsetPercent}% - 4px)`,
+                                        left: `calc(${overlapColIdx * (100 / totalOverlapCols)}% + 2px)`,
+                                        width: `calc(${100 / totalOverlapCols}% - 4px)`,
                                         boxShadow: '0 4px 15px rgba(185, 28, 28, 0.25)'
                                       }}
                                       title={block.notes || block.title || blockLabel}
@@ -5960,6 +5968,12 @@ Can we confirm your visit? ✨`;
                                       const heightRows = durationMin / 30;
                                       const cardHeightPercent = heightRows * 100;
 
+                                      const totalOverlapCols = Math.max(activeHolidays.length, startingBlocks.length, 1);
+                                      const foundOverlapIdx = activeHolidays.findIndex((ah: any) =>
+                                        (ah?.id && block?.id) ? ah.id === block.id : ah === block
+                                      );
+                                      const overlapColIdx = foundOverlapIdx >= 0 ? foundOverlapIdx : blockIdx;
+
                                       return (
                                         <div 
                                           key={block.id || blockIdx}
@@ -5974,10 +5988,12 @@ Can we confirm your visit? ✨`;
                                               originalBlock: block._original || block
                                             });
                                           }}
-                                          className="absolute inset-x-0.5 rounded-xl bg-red-700 border-2 border-red-900 flex flex-col items-center justify-center text-center p-2 cursor-pointer hover:bg-red-800 transition-all shadow-md group/block z-10 overflow-hidden"
+                                          className="absolute rounded-xl bg-red-700 border-2 border-red-900 flex flex-col items-center justify-center text-center p-2 cursor-pointer hover:bg-red-800 transition-all shadow-md group/block z-10 overflow-hidden"
                                           style={{
                                             top: `calc(${topOffsetPercent}% + 2px)`,
                                             height: `calc(${cardHeightPercent}% - ${topOffsetPercent}% - 4px)`,
+                                            left: `calc(${overlapColIdx * (100 / totalOverlapCols)}% + 2px)`,
+                                            width: `calc(${100 / totalOverlapCols}% - 4px)`,
                                             boxShadow: '0 4px 15px rgba(185, 28, 28, 0.25)'
                                           }}
                                           title={block.notes || block.title || blockLabel}
@@ -7715,7 +7731,7 @@ Can we confirm your visit? ✨`;
         )}
 
         {confirmModal.isOpen && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="fixed inset-0 z-[140] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
             <div className="bg-white p-8 rounded-3xl w-full max-w-sm shadow-2xl text-center space-y-6">
               <h3 className="text-xl font-bold text-black">{confirmModal.title}</h3>
               <p className="text-black/60">{confirmModal.message}</p>
