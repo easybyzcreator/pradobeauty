@@ -1903,7 +1903,7 @@ export default function Menu({ settings }: { settings: Settings }) {
                                       if (isInRange && order.gapStart && order.gapEnd) {
                                         const gapS = formatTimeForDate(order.gapStart, dateStr);
                                         const gapE = formatTimeForDate(order.gapEnd, dateStr);
-                                        if (gapS && gapE && current >= gapS && current < gapE) return false;
+                                        if (gapS && gapE && gapS < gapE && gapS > itemStart && gapE < itemEnd && current >= gapS && current < gapE) return false;
                                       }
                                       return isInRange;
                                     });
@@ -1934,7 +1934,7 @@ export default function Menu({ settings }: { settings: Settings }) {
                                           if (overlap && order.gapStart && order.gapEnd) {
                                             const gS = formatTimeForDate(order.gapStart, dateStr);
                                             const gE = formatTimeForDate(order.gapEnd, dateStr);
-                                            if (gS && gE && current >= gS && slotEnd <= gE) return false;
+                                            if (gS && gE && gS < gE && gS > itemStart && gE < itemEnd && current >= gS && slotEnd <= gE) return false;
                                           }
                                           return overlap;
                                         });

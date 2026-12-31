@@ -315,7 +315,13 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
       };
 
       if (isEditingOrder) {
-        await updateDoc(doc(db, 'pedidos', isEditingOrder.id), orderData);
+        const rescheduled =
+          (orderData.appointmentDate || '') !== (isEditingOrder.appointmentDate || '') ||
+          normalizeTo24h(orderData.appointmentTime || '') !== normalizeTo24h(isEditingOrder.appointmentTime || '');
+        const updatePayload: any = rescheduled
+          ? { ...orderData, gapStart: deleteField(), gapEnd: deleteField() }
+          : orderData;
+        await updateDoc(doc(db, 'pedidos', isEditingOrder.id), updatePayload);
         toast.success('Appointment updated successfully!');
       } else {
         await addDoc(collection(db, 'pedidos'), {
@@ -812,7 +818,7 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
             if (overlap && order.gapStart && order.gapEnd) {
               const gS = formatTimeForDate(order.gapStart, dateStr);
               const gE = formatTimeForDate(order.gapEnd, dateStr);
-              if (gS && gE && itemStart >= gS && itemEnd <= gE) return false;
+              if (gS && gE && gS < gE && gS > existingStart && gE < existingEnd && itemStart >= gS && itemEnd <= gE) return false;
             }
             return overlap;
           });
@@ -1236,6 +1242,52 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
       unsubCancellation();
     };
   }, [isLoggedIn]);
+
+  const cleanedInvalidGapsRef = React.useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!isLoggedIn || recentOrders.length === 0) return;
+    recentOrders.forEach((order) => {
+      if (!order.id || (!order.gapStart && !order.gapEnd)) return;
+      if (order.status === 'cancelled' || order.status === 'no-show' || order.status === 'completed') return;
+      if (cleanedInvalidGapsRef.current.has(order.id)) return;
+
+      const dateStr = order.appointmentDate || order.items?.[0]?.appointmentDate || '';
+      const timeStr = order.items?.[0]?.appointmentTime || order.appointmentTime || '';
+      if (!dateStr || !timeStr || !order.gapStart || !order.gapEnd) {
+        cleanedInvalidGapsRef.current.add(order.id);
+        updateDoc(doc(db, 'pedidos', order.id), { gapStart: deleteField(), gapEnd: deleteField() }).catch(() => {});
+        return;
+      }
+
+      const normStart = normalizeTo24h(timeStr);
+      const normGapS = normalizeTo24h(order.gapStart);
+      const normGapE = normalizeTo24h(order.gapEnd);
+      const itemStart = new Date(`${dateStr}T${normStart}:00`);
+      const totalDur = Math.max(0, (order.items || []).reduce((sum, it) => sum + ((it.duration || 0) * (it.quantity || 1)), 0));
+      const itemEnd = new Date(itemStart.getTime() + totalDur * 60000);
+      const gS = new Date(`${dateStr}T${normGapS}:00`);
+      const gE = new Date(`${dateStr}T${normGapE}:00`);
+
+      const isInvalidGap =
+        isNaN(itemStart.getTime()) ||
+        isNaN(gS.getTime()) ||
+        isNaN(gE.getTime()) ||
+        gS >= gE ||
+        gS <= itemStart ||
+        gE >= itemEnd;
+
+      if (isInvalidGap) {
+        cleanedInvalidGapsRef.current.add(order.id);
+        updateDoc(doc(db, 'pedidos', order.id), {
+          gapStart: deleteField(),
+          gapEnd: deleteField(),
+        }).catch((err) => {
+          console.warn('Could not clean invalid gap fields:', err);
+          cleanedInvalidGapsRef.current.delete(order.id);
+        });
+      }
+    });
+  }, [isLoggedIn, recentOrders]);
 
   useEffect(() => {
     if (activeTab !== 'finance') {
@@ -2277,7 +2329,13 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
     e.preventDefault();
     if (!isEditingOrder) return;
     try {
-      await updateDoc(doc(db, 'pedidos', isEditingOrder.id), editOrderForm);
+      const rescheduled =
+        (editOrderForm.appointmentDate || '') !== (isEditingOrder.appointmentDate || '') ||
+        normalizeTo24h(editOrderForm.appointmentTime || '') !== normalizeTo24h(isEditingOrder.appointmentTime || '');
+      const payload: any = rescheduled
+        ? { ...editOrderForm, gapStart: deleteField(), gapEnd: deleteField() }
+        : editOrderForm;
+      await updateDoc(doc(db, 'pedidos', isEditingOrder.id), payload);
       setIsEditingOrder(null);
     } catch (err) {
       alert('Error updating order.');
